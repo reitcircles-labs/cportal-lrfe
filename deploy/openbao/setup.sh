@@ -6,9 +6,9 @@
 # Asks for a token allowed to configure OpenBao (the root token right after initialising), then,
 # without changing what already works:
 #   - the transit engine and AppRole logins;
-#   - one key per service, never exportable: edrms-files and intake-files (stored files),
-#     audit-anchor (ed25519, the audit service's blockchain wallet key), extracts-seal (ecdsa-p256,
-#     the organisation seal on ownership extracts), extracts-files (its stored PDFs) and search-dir
+#   - one key per service, never exportable: identity-mfa (the users' 2FA secrets),
+#     edrms-files and intake-files (stored files), audit-anchor (ed25519, the audit service's
+#     blockchain wallet key), extracts-seal (ecdsa-p256, the organisation seal on ownership extracts), extracts-files (its stored PDFs) and search-dir
 #     (the search engine's encrypted directory);
 #   - a policy per service that allows only what it needs on its own keys;
 #   - an AppRole per service (1 h tokens), whose role ID and secret ID go into that service's
@@ -77,6 +77,9 @@ path "transit/keys/bl-title" { capabilities = ["read"] }'
     exit 0
 fi
 
+# the users' 2FA secrets in the database (CB-124)
+prepare identity identity-mfa aes256-gcm96 'path "transit/datakey/plaintext/identity-mfa" { capabilities = ["update"] }
+path "transit/decrypt/identity-mfa" { capabilities = ["update"] }'
 prepare edrms edrms-files aes256-gcm96 'path "transit/datakey/plaintext/edrms-files" { capabilities = ["update"] }
 path "transit/decrypt/edrms-files" { capabilities = ["update"] }'
 prepare intake intake-files aes256-gcm96 'path "transit/datakey/plaintext/intake-files" { capabilities = ["update"] }
@@ -94,4 +97,4 @@ path "transit/decrypt/extracts-files" { capabilities = ["update"] }'
 prepare search-dir search-dir aes256-gcm96 'path "transit/datakey/plaintext/search-dir" { capabilities = ["update"] }
 path "transit/decrypt/search-dir" { capabilities = ["update"] }'
 
-echo "OpenBao is ready for the portal. Set EDRMS_ENCRYPTION=bao, INTAKE_ENCRYPTION=bao and EXTRACTS_ENCRYPTION=bao in .env (and, once the seal certificate is in LRFE_SEAL_CERT, LRFE_SEAL=bao), then: docker compose up -d"
+echo "OpenBao is ready for the portal. Set IDENTITY_MFA_ENCRYPTION=bao, EDRMS_ENCRYPTION=bao, INTAKE_ENCRYPTION=bao and EXTRACTS_ENCRYPTION=bao in .env (and, once the seal certificate is in LRFE_SEAL_CERT, LRFE_SEAL=bao), then: docker compose up -d"

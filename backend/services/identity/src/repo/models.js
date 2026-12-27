@@ -38,7 +38,7 @@ export function defineModels(sequelize) {
         allowNull: false,
         defaultValue: false,
       },
-      // TODO: encrypt MFA secrets at rest (KMS / envelope key) before production.
+      // the 2FA secrets, encrypted unless IDENTITY_MFA_ENCRYPTION is off (CB-124, ../mfa-secrets.js)
       mfaSecret: {type: DataTypes.STRING},
       pendingMfaSecret: {type: DataTypes.STRING},
       // the one-time setup code an administrator gave (CB-102): only its hash, and until when it works

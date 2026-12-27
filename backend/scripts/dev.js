@@ -14,9 +14,9 @@
  * The first run downloads nats-server into backend/.tools/.
  *
  * OpenBao (scripts/bao.js --dev, port 8200) is started first when a selected service encrypts with
- * it (EDRMS_ENCRYPTION=bao or INTAKE_ENCRYPTION=bao, in its .env or this shell), when the audit
- * service anchors on Cardano (CARDANO_PROVIDER set: its wallet key is in OpenBao), or when `bao` is
- * named. Those services wait for the vault at startup (up to a minute). If port 8200 is taken by an
+ * it (IDENTITY_MFA_ENCRYPTION, EDRMS_ENCRYPTION or INTAKE_ENCRYPTION=bao, in its .env or this
+ * shell), when the audit service anchors on Cardano (CARDANO_PROVIDER set: its wallet key is in
+ * OpenBao), or when `bao` is named. Those services wait for the vault at startup (up to a minute). If port 8200 is taken by an
  * OpenBao started separately, that one is used.
  *
  * The Cardano node and Ogmios (scripts/cardano.js --dev, Ogmios on port 1337, API-662) are started
@@ -99,11 +99,13 @@ if (unknown.length) {
   process.exit(1);
 }
 /**
- * The services (among `selected`) that use OpenBao, by their .env or this shell: edrms and intake
- * when they encrypt with it, audit when it anchors on Cardano (its wallet key is there).
+ * The services (among `selected`) that use OpenBao, by their .env or this shell: identity, edrms
+ * and intake when they encrypt with it, audit when it anchors on Cardano (its wallet key is there).
  */
 function baoUsers(selected) {
   const uses = {
+    identity: get =>
+      (get('IDENTITY_MFA_ENCRYPTION') ?? 'off').toLowerCase() === 'bao',
     edrms: get => (get('EDRMS_ENCRYPTION') ?? 'off').toLowerCase() === 'bao',
     intake: get => (get('INTAKE_ENCRYPTION') ?? 'off').toLowerCase() === 'bao',
     audit: get =>

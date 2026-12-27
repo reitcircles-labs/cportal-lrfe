@@ -106,6 +106,24 @@ export function createMemoryRepo() {
       user.mfaLastStep = step;
       return true;
     },
+    /**
+     * Replaces a stored 2FA secret only while it is still `from`, the value that was read, so a user
+     * who sets up or resets 2FA meanwhile keeps the new state (CB-124). Checked and changed without
+     * awaiting.
+     * @param {string} id
+     * @param {string} field 'mfaSecret' or 'pendingMfaSecret'
+     * @param {string} from
+     * @param {string} to
+     * @return {!Promise<boolean>} whether this call replaced it
+     */
+    async replaceMfaSecret(id, field, from, to) {
+      const user = users.get(id);
+      if (!user || user[field] !== from) {
+        return false;
+      }
+      user[field] = to;
+      return true;
+    },
 
     // settings (key → JSON value)
     async getSetting(key) {

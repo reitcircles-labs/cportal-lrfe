@@ -130,7 +130,7 @@ export BAO_TOKEN=$(node -p "require(process.env.HOME + '/data/cportal-lrfe/openb
 
 Ctrl+C stops it. To start over on a development system, stop it and delete the data folder.
 
-**With `npm run dev`:** once a service's `.env` has `EDRMS_ENCRYPTION=bao` or
+**With `npm run dev`:** once a service's `.env` has `IDENTITY_MFA_ENCRYPTION=bao`, `EDRMS_ENCRYPTION=bao` or
 `INTAKE_ENCRYPTION=bao` (with the settings `bao.js` prints), `npm run dev` starts OpenBao first,
 prefixed `bao │`, and stops it with the rest. An OpenBao already running on port 8200 (e.g. started
 with `npm run bao -- --dev`) is used instead. Without any service on `bao`, OpenBao is not started.
@@ -170,11 +170,12 @@ can be written to swap.** Acceptable for development; in production use encrypte
 ### Document encryption: keys, policies and AppRoles
 
 The services encrypt stored files with keys protected by OpenBao (design:
-[`packages/storage/README.md`](../packages/storage/README.md)). Each service that stores files has
-one transit key (KEK), one policy and one AppRole:
+[`packages/storage/README.md`](../packages/storage/README.md)), and identity the users' 2FA secrets
+in the database. Each of these services has one transit key (KEK), one policy and one AppRole:
 
 | Service | Transit key (KEK) | Policy allows | AppRole |
 |---|---|---|---|
+| identity (2FA secrets, CB-124) | `identity-mfa` | `transit/datakey/plaintext/identity-mfa`, `transit/decrypt/identity-mfa` | `identity` |
 | edrms | `edrms-files` | `transit/datakey/plaintext/edrms-files`, `transit/decrypt/edrms-files` | `edrms` |
 | intake | `intake-files` | `transit/datakey/plaintext/intake-files`, `transit/decrypt/intake-files` | `intake` |
 
@@ -182,9 +183,9 @@ one transit key (KEK), one policy and one AppRole:
 transit engine, keys (`aes256-gcm96`, not exportable), policies, AppRole login, roles (tokens 1 h,
 at most 24 h, usable from 127.0.0.1 only). It keeps each service's role ID and secret ID in
 `~/data/cportal-lrfe/openbao/approle/` (this user only; a secret ID is reused while it still logs
-in) and prints the settings to copy into `services/edrms/.env` and `services/intake/.env`
-(`EDRMS_ENCRYPTION=bao` / `INTAKE_ENCRYPTION=bao`, `BAO_ADDR`, `BAO_ROLE_ID`, `BAO_SECRET_ID_FILE`,
-`BAO_KEY_NAME`).
+in) and prints the settings to copy into `services/identity/.env`, `services/edrms/.env` and
+`services/intake/.env` (`IDENTITY_MFA_ENCRYPTION=bao` / `EDRMS_ENCRYPTION=bao` /
+`INTAKE_ENCRYPTION=bao`, `BAO_ADDR`, `BAO_ROLE_ID`, `BAO_SECRET_ID_FILE`, `BAO_KEY_NAME`).
 
 **Production:**
 

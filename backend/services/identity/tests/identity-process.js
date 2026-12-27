@@ -24,7 +24,8 @@ export const ADMIN_PASSWORD = 'a long bootstrap password for the test';
  * Settings of the test runner's own environment that would change what identity does at start;
  * removed before `settings` are added, so a developer's shell cannot change a test's result.
  */
-const INHERITED = /^(MFA_|SETUP_CODE_|SEED_|BOOTSTRAP_ADMIN_|NODE_ENV$)/;
+const INHERITED =
+  /^(MFA_|IDENTITY_MFA_|BAO_|SETUP_CODE_|SEED_|BOOTSTRAP_ADMIN_|NODE_ENV$)/;
 
 /**
  * A free TCP port on the loopback address.

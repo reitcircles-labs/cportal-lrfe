@@ -136,8 +136,9 @@ Docker, in the folder the bundle is unpacked in.
    docker compose ps          # every container "healthy" after about a minute
    ```
 
-   Stored files are encrypted at rest with keys from OpenBao by default: on a new install, edrms,
-   intake and extracts become healthy only once OpenBao is initialised, unsealed and prepared
+   Stored files and the users' 2FA secrets are encrypted at rest with keys from OpenBao by default: on
+   a new install, identity, edrms, intake and extracts become healthy only once OpenBao is initialised,
+   unsealed and prepared
    (part D, steps 2 to 4, right after this first start).
 
    First `db-setup` sets up the database and exits (`docker compose ps -a`: "Exited (0)"); the
@@ -262,9 +263,10 @@ a whole number above 0 stops the service at start with a message naming it.
 ## D. Encryption at rest with OpenBao (on by default)
 
 edrms, intake and extracts encrypt every file they store (the scans, the filed documents, the
-extract PDFs) with keys held by OpenBao; the audit service keeps its blockchain wallet key there.
-This is the default: `COMPOSE_PROFILES=postgres,bao` and `EDRMS_ENCRYPTION`, `INTAKE_ENCRYPTION`
-and `EXTRACTS_ENCRYPTION` set to `bao` in `.env.example` (and `bao` when unset). OpenBao starts
+extract PDFs) with keys held by OpenBao; identity encrypts the users' two-factor (2FA) secrets in the
+database the same way (step 8); the audit service keeps its blockchain wallet key there.
+This is the default: `COMPOSE_PROFILES=postgres,bao` and `IDENTITY_MFA_ENCRYPTION`,
+`EDRMS_ENCRYPTION`, `INTAKE_ENCRYPTION` and `EXTRACTS_ENCRYPTION` set to `bao` in `.env.example` (and `bao` when unset). OpenBao starts
 **sealed**: it cannot be used until enough key holders have unsealed it, after every restart of
 its container.
 
@@ -290,7 +292,7 @@ its container.
    ```
 
    Create a new one only when needed, with the key holders (`bao operator generate-root`).
-5. In `.env`: `EDRMS_ENCRYPTION=bao`, `INTAKE_ENCRYPTION=bao` and `EXTRACTS_ENCRYPTION=bao` (the
+5. In `.env`: `IDENTITY_MFA_ENCRYPTION=bao`, `EDRMS_ENCRYPTION=bao`, `INTAKE_ENCRYPTION=bao` and `EXTRACTS_ENCRYPTION=bao` (the
    defaults). Then `docker compose up -d`. An install whose OpenBao was prepared before the extract
    PDFs were encrypted has no key `extracts-files` yet: run `docker compose run --rm openbao-setup`
    again first (it keeps what works).
@@ -330,13 +332,35 @@ its container.
    several shipping-records replicas, a rotation shows on every replica's key set within 5 minutes
    (each keeps the key set that long): wait 5 minutes before reading the new fingerprint.
 
+8. **The 2FA secrets in the database (CB-124).** The setup creates the key `identity-mfa` and identity's
+   login. Each secret has a data key of its own, wrapped by that key, and is tied to its user: a
+   stored value copied to another account is refused. Identity encrypts the secrets stored before
+   when it starts, before it takes requests; nobody sets up 2FA again. While it runs with encryption
+   on, a plain secret written into the database is refused.
+
+   While OpenBao does not answer, the 2FA step says "Two-factor sign-in is temporarily unavailable.
+   Try again later." It is never skipped, and it does not count as a wrong code. The reason is in
+   identity's log. Users already signed in work on.
+
+   **Rotate the key** with a token: secrets stored before stay readable. Then encrypt every secret
+   again under the newest version (it prints how many; it can run again, also while identity runs):
+
+   ```bash
+   docker compose exec openbao sh -c 'printf "Token: "; stty -echo; read -r BAO_TOKEN; stty echo; echo; export BAO_TOKEN; bao write -f -address=http://127.0.0.1:8200 transit/keys/identity-mfa/rotate'
+   docker compose exec identity sh -c 'BAO_ROLE_ID=$(cat /run/lrfe/bao/role-id) node scripts/reencrypt-mfa-secrets.js'
+   ```
+
+   A user signing in at that very moment may have to start again. If it stops at a secret it cannot
+   open, it names the user's id: use **Reset 2FA** for that user (an invited user opens the invitation
+   link again instead) and run it again.
+
 **How it is protected, and what to know.** OpenBao has no port on the host: it is on a network of
-its own that only edrms, intake, audit, extracts, shipping-records and the setup reach, and it speaks plain HTTP there. Each
+its own that only identity, edrms, intake, audit, extracts, shipping-records and the setup reach, and it speaks plain HTTP there. Each
 service logs in with its own AppRole, whose secret ID lies in that service's own volume, readable
 only by the service; a secret ID does not expire. To replace one (for example after a suspected
 leak), delete it and run the setup again: `docker compose run --rm --entrypoint rm openbao-setup
 /approle/edrms/secret-id`, then `docker compose run --rm openbao-setup` and `docker compose up -d
---force-recreate edrms` (likewise `intake`, `audit`, `extracts`). The old one keeps working until it is
+--force-recreate edrms` (likewise `identity`, `intake`, `audit`, `extracts`). The old one keeps working until it is
 destroyed in OpenBao, with a token: `bao list auth/approle/role/edrms/secret-id` shows the
 accessors, `bao write auth/approle/role/edrms/secret-id-accessor/destroy secret_id_accessor=…`
 destroys one.
@@ -348,10 +372,12 @@ hold the owners' names and shares. Only a fresh install has encrypted files only
 **Switching it off** is possible, on purpose only: `EDRMS_ENCRYPTION=off` (likewise `INTAKE_` and
 `EXTRACTS_`) stores that service's new files as plain files in its volume, readable by anyone who
 can read the volume or its backups. Files already encrypted cannot be opened while it is off:
-switch it back to `bao` to read them.
-While OpenBao is sealed, edrms, intake and extracts wait for it and then restart until it is
-unsealed. Back up the `bao-data` volume with the rest (part F): without it encrypted files cannot
-be read.
+switch it back to `bao` to read them. `IDENTITY_MFA_ENCRYPTION=off` stores new 2FA secrets as plain
+text in the database; users whose secret is already encrypted cannot sign in while it is off.
+While OpenBao is sealed, identity, edrms, intake and extracts wait for it at start and then restart
+until it is unsealed: after a restart of the server nobody can sign in before that. Back up the
+`bao-data` volume with the rest (part F): without it encrypted files cannot be read, and every user
+with 2FA needs a **Reset 2FA**.
 
 ## E. Optional: anchoring on the blockchain
 
@@ -415,6 +441,27 @@ changes it under Administration → Security policies ("Maximum session age", 1 
 The first start adds the sign-in time to existing sessions, taken from when each was created;
 sessions older than the maximum age then end at their next renewal, and those users sign in again.
 
+**Upgrading to encrypted 2FA secrets (CB-124).** OpenBao must be prepared for identity **before** the
+new version starts, or identity does not start and nobody can sign in.
+
+1. In the current folder, make a **backup** (below): going back needs it.
+2. In the new folder, with `.env` copied over and `LRFE_VERSION` set, start OpenBao alone:
+   `docker compose up -d openbao`. Its container is replaced, so it is **sealed**: three key holders
+   unseal it (part D, step 3).
+3. Run the setup once, then start the new version:
+
+   ```bash
+   docker compose run --rm openbao-setup      # asks for a token (part D, step 4); keeps what works
+   docker compose up -d
+   ```
+
+At its first start identity encrypts the stored 2FA secrets; users keep their authenticator apps.
+An install without OpenBao sets `IDENTITY_MFA_ENCRYPTION=off` in `.env` instead.
+**Backups made before this upgrade still hold the 2FA secrets in plain text**, as does the
+database's own archive if it keeps one: delete them once you no longer need them, or keep them as
+safe as passwords. **Going back** to an older version: it cannot read the encrypted secrets, so users
+with 2FA cannot sign in there; restore the backup of step 1 with it (what was entered since is lost).
+
 From a version that kept the AI's page text in the database (before API-798): intake moves it
 into encrypted files beside the scans by itself when it starts (while OpenBao is sealed it tries
 again every minute; its log says "page text moved into encrypted files"). Documents filed before
@@ -455,7 +502,7 @@ start again. In the bundle's folder:
 ```bash
 mkdir -p -m 700 backup && docker compose stop web gateway identity edrms bpm intake land-records audit extracts nats
 docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backup/database.dump
-for v in edrms-files intake-files extracts-files natsdata bao-data bao-edrms bao-intake bao-audit bao-extracts; do
+for v in edrms-files intake-files extracts-files natsdata bao-data bao-identity bao-edrms bao-intake bao-audit bao-extracts; do
   docker run --rm --user 0 --entrypoint tar -v "lrfe_$v:/v:ro" -v "$PWD/backup:/b" \
     "lrfe-backend:$(grep ^LRFE_VERSION= .env | cut -d= -f2)" -czf "/b/$v.tgz" -C /v .
 done
@@ -465,7 +512,7 @@ docker compose up -d
 With an existing database server, leave out the `pg_dump` line and back up the database with the
 server's own backup while the services are stopped. With OpenBao, stop it too before saving
 (`docker compose stop openbao`), so its data is saved consistently; after `docker compose up -d` the key holders unseal it again. `bao-data` is OpenBao's
-(sealed) data; `bao-edrms`, `bao-intake`, `bao-audit` and `bao-extracts` hold each service's OpenBao login;
+(sealed) data; `bao-identity`, `bao-edrms`, `bao-intake`, `bao-audit` and `bao-extracts` hold each service's OpenBao login;
 `extracts-files` the sealed extract PDFs as issued. Without
 OpenBao they are empty and cost nothing. Keep the backup and a copy of `.env` safely, readable only
 by those who run the site: together they hold every secret.
@@ -476,7 +523,7 @@ by those who run the site: together they hold every secret.
 ```bash
 docker compose up -d --wait postgres
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backup/database.dump
-for v in edrms-files intake-files extracts-files natsdata bao-data bao-edrms bao-intake bao-audit bao-extracts; do
+for v in edrms-files intake-files extracts-files natsdata bao-data bao-identity bao-edrms bao-intake bao-audit bao-extracts; do
   docker volume create "lrfe_$v" >/dev/null
   docker run --rm --user 0 --entrypoint tar -v "lrfe_$v:/v" -v "$PWD/backup:/b:ro" \
     "lrfe-backend:$(grep ^LRFE_VERSION= .env | cut -d= -f2)" -xzf "/b/$v.tgz" -C /v
@@ -487,7 +534,7 @@ docker compose up -d
 With an existing database server, restore its backup there instead of the first two lines. With
 OpenBao (profile `bao`): after the restore loop, start it alone with `docker compose up -d
 openbao`, have three key holders unseal it (part D, step 3), and only then run `docker compose up
--d`. Otherwise edrms and intake wait for it and restart until it is unsealed.
+-d`. Otherwise identity, edrms and intake wait for it and restart until it is unsealed.
 
 ## G. Running it
 

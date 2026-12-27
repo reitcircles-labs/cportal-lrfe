@@ -38,6 +38,7 @@ import {
   createMailer,
   invitationEmail,
 } from './mailer.js';
+import {createMfaSecrets} from './mfa-secrets.js';
 import {DEFAULT_ORGANISATION_KEY, demoMfaSecret} from './seed.js';
 import {
   DEFAULT_SETUP_CODE_TTL_HOURS,
@@ -93,11 +94,14 @@ export class IdentityService {
     mailer = createMailer(),
     clock = () => new Date(),
     config = {},
+    // how 2FA secrets are stored (CB-124); not encrypted when left out
+    mfaSecrets = createMfaSecrets(null),
   }) {
     this.repo = repo;
     this.events = events;
     this.mailer = mailer;
     this.clock = clock;
+    this.mfaSecrets = mfaSecrets;
     this.config = {
       issuer: DEFAULT_ORG_FULL_NAME,
       inviteTtlHours: 72,
@@ -334,7 +338,7 @@ export class IdentityService {
    * @return {!Promise<!Object>} the new session, as startSession returns it
    */
   async verifyMfa({userId, code, ip, challenge}) {
-    const user = await this.signingInUser(userId);
+    let user = await this.signingInUser(userId);
     const enrolling = !user.mfaEnrolled;
     // enrolling needs the setup code that led to this step, still valid and unused (CB-102)
     let setupCode = null;
@@ -344,7 +348,16 @@ export class IdentityService {
         throw new UnauthorizedError('Sign-in expired, start again');
       }
     }
-    const secret = enrolling ? user.pendingMfaSecret : user.mfaSecret;
+    // The secret is opened before the limits are checked (CB-124): the vault may take its time, or
+    // not answer (503), and then nothing is counted.
+    const stored = enrolling ? user.pendingMfaSecret : user.mfaSecret;
+    const secret = await this.mfaSecrets.open(user.id, stored);
+    // read again: a suspension or a 2FA reset made while the vault answered counts
+    user = await this.signingInUser(userId);
+    const storedNow = enrolling ? user.pendingMfaSecret : user.mfaSecret;
+    if (user.mfaEnrolled === enrolling || storedNow !== stored) {
+      throw new UnauthorizedError('Sign-in expired, start again');
+    }
     // From the check of the limits to counting a wrong code nothing is awaited, so codes sent at
     // the same time cannot all slip under a limit. Only a right code that loses a race to record its
     // step is counted after an await; its sender already has the code.
@@ -353,7 +366,7 @@ export class IdentityService {
     const step = secret
       ? matchTotpStep(secret, code, this.clock().getTime())
       : null;
-    const checkReuse = !enrolling && !this.isSeededTestUser(user);
+    const checkReuse = !enrolling && !this.isSeededTestUser(user, secret);
     if (step === null || (checkReuse && !this.isNewCodeStep(user, step))) {
       await this.refuseCode(user, challenge);
     }
@@ -370,7 +383,7 @@ export class IdentityService {
       // the setup code is used up here, once: of two sign-ins racing with it, one sets up
       const enrolled = await this.repo.enrolWithSetupCode(user.id, {
         setupCodeHash: setupCode,
-        secret,
+        secret: stored,
         step,
       });
       if (!enrolled) {
@@ -417,7 +430,9 @@ export class IdentityService {
       );
     }
     const secret = generateSecret();
-    await this.repo.updateUser(user.id, {pendingMfaSecret: secret});
+    await this.repo.updateUser(user.id, {
+      pendingMfaSecret: await this.mfaSecrets.seal(user.id, secret),
+    });
     return {
       userId: user.id,
       secret,
@@ -476,14 +491,15 @@ export class IdentityService {
    * code; everything else about the code check is unchanged. Without the key, and for every user
    * who set up an authenticator the normal way, a code is accepted once.
    * @param {!Object} user
+   * @param {?string} secret the user's authenticator secret, opened
    * @return {boolean}
    */
-  isSeededTestUser(user) {
+  isSeededTestUser(user, secret) {
     const key = this.config.demoMfaKey;
-    if (!key || !user.mfaSecret) {
+    if (!key || !secret) {
       return false;
     }
-    return user.mfaSecret === demoMfaSecret(key, user.email);
+    return secret === demoMfaSecret(key, user.email);
   }
 
   /**
@@ -1601,15 +1617,12 @@ export class IdentityService {
   }
 
   /**
-   * Accepting an invitation. While two-factor sign-in is required the authenticator is set up
-   * here, before the link is used up (CB-102): the link is the proof the password alone is not.
-   * Without `code` the answer is the authenticator's secret ({ next: 'mfa-enroll', email, secret,
-   * otpauthUrl }) and the account stays invited; with the code from it the account is activated
-   * with the authenticator. Wrong codes count towards the user's lockout of wrong codes (CB-101).
-   * @param {{token: string, password: string, code: (string|undefined)}} acceptance
-   * @return {!Promise<!Object>} { email } once active
+   * The user of an invitation that may still be accepted.
+   * @param {string} token
+   * @return {!Promise<!Object>}
+   * @throws {BadRequestError} when the invitation is unknown, revoked, used or expired
    */
-  async acceptInvite({token, password, code}) {
+  async invitedUser(token) {
     const user = token
       ? await this.repo.getUserByInviteHash(sha256(String(token)))
       : null;
@@ -1622,6 +1635,20 @@ export class IdentityService {
         'This invitation is invalid or has expired. Ask an administrator to resend it.',
       );
     }
+    return user;
+  }
+
+  /**
+   * Accepting an invitation. While two-factor sign-in is required the authenticator is set up
+   * here, before the link is used up (CB-102): the link is the proof the password alone is not.
+   * Without `code` the answer is the authenticator's secret ({ next: 'mfa-enroll', email, secret,
+   * otpauthUrl }) and the account stays invited; with the code from it the account is activated
+   * with the authenticator. Wrong codes count towards the user's lockout of wrong codes (CB-101).
+   * @param {{token: string, password: string, code: (string|undefined)}} acceptance
+   * @return {!Promise<!Object>} { email } once active
+   */
+  async acceptInvite({token, password, code}) {
+    let user = await this.invitedUser(token);
     if (String(password || '').length < this.config.minPasswordLength) {
       throw new BadRequestError(
         `Password must be at least ${this.config.minPasswordLength} characters`,
@@ -1631,7 +1658,9 @@ export class IdentityService {
     const withAuthenticator = policies.mfa && !user.mfaEnrolled;
     if (withAuthenticator && code === undefined) {
       const secret = generateSecret();
-      await this.repo.updateUser(user.id, {pendingMfaSecret: secret});
+      await this.repo.updateUser(user.id, {
+        pendingMfaSecret: await this.mfaSecrets.seal(user.id, secret),
+      });
       return {
         next: 'mfa-enroll',
         email: user.email,
@@ -1646,8 +1675,17 @@ export class IdentityService {
       inviteExpiresAt: null,
     };
     if (withAuthenticator) {
+      // opened first, so nothing is awaited between the limits and counting a wrong code (CB-124)
+      const stored = user.pendingMfaSecret;
+      const secret = await this.mfaSecrets.open(user.id, stored);
+      // read again: an invitation revoked or used while the vault answered is refused
+      user = await this.invitedUser(token);
+      if (user.pendingMfaSecret !== stored) {
+        throw new BadRequestError(
+          'The authenticator set-up has changed. Open the invitation link again.',
+        );
+      }
       this.assertCodeStepOpen(user);
-      const secret = user.pendingMfaSecret;
       const step = secret
         ? matchTotpStep(secret, code, this.clock().getTime())
         : null;
@@ -1658,7 +1696,7 @@ export class IdentityService {
       // the step of the code that set it up counts as used (CB-104)
       Object.assign(patch, {
         mfaEnrolled: true,
-        mfaSecret: secret,
+        mfaSecret: user.pendingMfaSecret,
         pendingMfaSecret: null,
         mfaLastStep: step,
       });

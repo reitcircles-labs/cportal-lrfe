@@ -36,7 +36,8 @@ export const ENDPOINTS = {
       auth: 'public',
       summary: 'Second step: the 6-digit authenticator code',
       description:
-        'Takes the `challenge` from /auth/login, or from /auth/setup-code when setting up the authenticator: that first code enrols it and uses up the setup code. Returns `{ accessToken, expiresIn, me }` and sets the refresh cookie.',
+        'Takes the `challenge` from /auth/login, or from /auth/setup-code when setting up the authenticator: that first code enrols it and uses up the setup code. Returns `{ accessToken, expiresIn, me }` and sets the refresh cookie. ' +
+        '503 while the stored secret cannot be read; nothing is counted as a wrong code.',
     },
     'POST /auth/setup-code': {
       tag: 'Auth',
@@ -46,7 +47,8 @@ export const ENDPOINTS = {
       description:
         '`{ challenge, setupCode }`: the challenge from /auth/login (next "setup-code") and the code an administrator gave (POST /users/{id}/setup-code or /mfa-reset). Lower case and a missing dash are accepted. ' +
         'Returns `{ next: "mfa-enroll", challenge, secret, otpauthUrl }`; continue with POST /auth/mfa. ' +
-        'A wrong or expired code: 401, counted with wrong authenticator codes towards the lockout (429).',
+        'A wrong or expired code: 401, counted with wrong authenticator codes towards the lockout (429). ' +
+        '503 while the new secret cannot be stored; the setup code stays valid.',
     },
     'POST /auth/refresh': {
       tag: 'Auth',
@@ -81,7 +83,8 @@ export const ENDPOINTS = {
       description:
         'Token from the invitation link; password at least 12 characters. Returns `{ email }`; the user then signs in. ' +
         'When MFA is required the authenticator is set up here: `{ token, password }` returns `{ next: "mfa-enroll", email, secret, otpauthUrl }` and the account stays invited; ' +
-        "`{ token, password, code }` with the authenticator's 6-digit code activates it.",
+        "`{ token, password, code }` with the authenticator's 6-digit code activates it. " +
+        '503 while the secret cannot be stored or read; the invitation stays usable.',
     },
 
     'GET /catalogue': {

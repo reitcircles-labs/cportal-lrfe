@@ -42,8 +42,8 @@ created again with the demo password of `.env`. The extracts register starts aga
 and `lrfe_bao-data` (OpenBao with the wallet key: without it the wallet and its funds are lost). The demo install
 declares them external (`compose.keep-volumes.yml`, switched on by `COMPOSE_FILE` in `deploy/.env`), so compose never
 deletes them, not even `docker compose down -v`. Only `docker volume rm` with their names, or `docker volume prune
---all` while the portal is stopped, would. The services' OpenBao logins (`lrfe_bao-audit`, `lrfe_bao-edrms`,
-`lrfe_bao-intake`, `lrfe_bao-extracts`) are not locked: `down -v` deletes them, and the setup of "Anchoring for the demo" (step 2, the
+--all` while the portal is stopped, would. The services' OpenBao logins (`lrfe_bao-identity`, `lrfe_bao-audit`,
+`lrfe_bao-edrms`, `lrfe_bao-intake`, `lrfe_bao-extracts`) are not locked: `down -v` deletes them, and the setup of "Anchoring for the demo" (step 2, the
 last command) makes them again. With an existing database server instead of the bundled one,
 its administrator empties the database; then remove only the volumes `lrfe_edrms-files`, `lrfe_intake-files` and
 `lrfe_extracts-files`.
@@ -158,12 +158,12 @@ node demo/release.mjs all --shipping --mode upgrade        # build, rehearse --s
   `POSTGRES_URL_OPTIONS` emptied), `CARDANO_PROVIDER=ogmios` and `LRFE_NODE_NETWORK` (the land demo's network that holds
   its node, read from docker), without the AI, the document check, the S3 bucket, the search directory, the seal and
   the land registry's organisation texts and offices; nothing is printed. An existing file is
-  used as it is (only `LRFE_VERSION` set). It creates `lrfe-shipping_bao-data`, starts the install, initialises its
-  OpenBao into `~/lrfe-shipping-openbao-init.json` (refused if that file exists: it would hold the only unseal key of
-  an earlier OpenBao), unseals and prepares it (`openbao-setup`, then `openbao-setup-shipping`), switches on the
-  encryption of stored files and `TITLE_SIGNER=bao`, writes its new wallet's address to
-  `~/lrfe-shipping-demo-wallet-address.txt`, and ends with the readiness check. If a step fails half-way, `.env.shipping` is
-  put back as it was given. It refuses when `lrfe-shipping` has containers already: then `deploy --shipping`.
+  used as it is (only `LRFE_VERSION` set). It creates `lrfe-shipping_bao-data`, switches on the encryption
+  and `TITLE_SIGNER=bao` in the settings, starts OpenBao alone, initialises it into `~/lrfe-shipping-openbao-init.json` (refused if that file exists: it would hold the only unseal key of
+  an earlier OpenBao), unseals and prepares it (`openbao-setup`, then `openbao-setup-shipping`), starts the
+  portal, writes its new wallet's address to
+  `~/lrfe-shipping-demo-wallet-address.txt`, and ends with the readiness check. If a step fails half-way, see "A first
+  install that failed" below. It refuses when `lrfe-shipping` has containers already: then `deploy --shipping`.
 - **The guards.** Every shipping step is refused before anything changes when it would use the project `lrfe` or
   `lrfe-rehearsal`, `deploy/.env`, the land demo's port or API docs port, a compose file naming the land demo's
   volumes (`lrfe_…`), the profile `blockchain` (a second node; also from the shell's `COMPOSE_PROFILES`), settings
@@ -207,7 +207,16 @@ extract PDFs, each with a data key wrapped by its own key in OpenBao. `deploy/.e
 `INTAKE_ENCRYPTION=bao` and `EXTRACTS_ENCRYPTION=bao` (also the defaults when unset), and the readiness check fails
 ("Encryption at rest") when a service has it off or a stored file is not encrypted, for example one stored before
 encryption was switched on: a fresh install (`node demo/release.mjs`, mode fresh) starts again with encrypted files only.
-While OpenBao is sealed (below), the three services wait for it and restart until it is unsealed.
+While OpenBao is sealed (below), the three services wait for it and restart until it is unsealed. So does
+identity, which encrypts the users' 2FA secrets in the database (`IDENTITY_MFA_ENCRYPTION=bao`, the default).
+**The first upgrade to a version with it (CB-124) needs a database backup, then `openbao-setup` run once, before the
+deploy**: without the setup identity does not start, without the backup there is no going back (`deploy/README.md`, part F).
+Each demo has its own OpenBao and needs its own setup (it asks for that OpenBao's root token), in `deploy/`:
+
+```bash
+docker compose run --rm openbao-setup                                                    # the land demo
+docker compose -p lrfe-shipping --env-file .env.shipping run --rm openbao-setup          # the shipping demo
+```
 
 ## Anchoring for the demo
 
@@ -315,6 +324,7 @@ same steps with `--shipping` ("The shipping demo install" above).
   `lrfe_cardano-db` and `lrfe_bao-data` are there. It copies `deploy/.env` to
   `~/lrfe-env.backup-<date>` and changes only `LRFE_VERSION`.
 - **Going back:** the older images are kept: `node demo/release.mjs deploy --version <previous> --mode upgrade`.
+  To a version before CB-124: it cannot read the encrypted 2FA secrets (`deploy/README.md`, part F).
 
 ## Ownership extracts for the demo
 
