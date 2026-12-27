@@ -14,10 +14,16 @@ import {
   orgFromEnv,
   startService,
 } from '@lrfe/common';
+import {keyringFromEnv} from '@lrfe/storage';
 import {buildApp} from './app.js';
 import {DEFAULT_CODE_GUARD_LIMITS} from './code-guard.js';
 import {IdentityService} from './identity.service.js';
 import {createMailer} from './mailer.js';
+import {
+  MFA_KEY_NAME,
+  createMfaSecrets,
+  encryptStoredMfaSecrets,
+} from './mfa-secrets.js';
 import {createMemoryRepo} from './repo/memory.js';
 import {createSequelizeRepo} from './repo/sequelize.js';
 import {SCHEMA} from './repo/models.js';
@@ -55,6 +61,24 @@ if (store === 'memory') {
   }
 }
 
+// 2FA secrets encrypted in the database with keys from the vault (CB-124): bao | fake | off
+const mfaKeyring = keyringFromEnv({
+  setting: 'IDENTITY_MFA_ENCRYPTION',
+  defaultKeyName: MFA_KEY_NAME,
+});
+const mfaSecrets = createMfaSecrets(mfaKeyring);
+if (mfaKeyring) {
+  // start only once the vault answers (waits up to a minute while it starts), and take requests only
+  // once the secrets stored before are encrypted
+  checks.push(() => mfaKeyring.check());
+  checks.push(async () => {
+    const {encrypted} = await encryptStoredMfaSecrets(repo, mfaSecrets);
+    if (encrypted > 0) {
+      app.log.info(`${encrypted} stored 2FA secret(s) encrypted`);
+    }
+  });
+}
+
 const admin = process.env.BOOTSTRAP_ADMIN_EMAIL
   ? {
       name: env('BOOTSTRAP_ADMIN_NAME', 'System administrator'),
@@ -87,6 +111,7 @@ checks.push(async () => {
     admin,
     demoPassword: process.env.SEED_DEMO_PASSWORD || undefined,
     demoMfaKey,
+    mfaSecrets,
     offices,
   });
   // The first administrator and the demo users set up their authenticator with a one-time setup
@@ -169,6 +194,7 @@ const service = new IdentityService({
   repo,
   mailer,
   events,
+  mfaSecrets,
   config: {
     accessTtlSeconds,
     codeGuard,

@@ -19,14 +19,15 @@
  * token in dev-init.json in the data folder (readable by this user only): fine for development,
  * never for production. Later starts unseal with it. Ctrl+C stops OpenBao.
  *
- * Every start then prepares document encryption (packages/storage/README.md), the audit
- * service's Cardano wallet key and the extracts service's seal key, idempotently: the transit
- * engine, one key per service (edrms-files, intake-files; audit-anchor, ed25519; extracts-seal,
- * ecdsa-p256, and extracts-files for its stored PDFs), a policy per service allowing only what it
- * needs on its own keys (datakey and decrypt; for audit and extracts sign and reading the public
- * key), and an AppRole per service (edrms, intake, audit, extracts; 1 h tokens, bound to
- * 127.0.0.1). Each service's role ID and secret ID go to approle/ in the data folder (this user
- * only), and the settings for the services' .env files are printed.
+ * Every start then prepares document encryption (packages/storage/README.md), the key of the 2FA
+ * secrets, the audit service's Cardano wallet key and the extracts service's seal key,
+ * idempotently: the transit engine, one key per service (identity-mfa; edrms-files, intake-files;
+ * audit-anchor, ed25519; extracts-seal, ecdsa-p256, and extracts-files for its stored PDFs), a
+ * policy per service allowing only what it needs on its own keys (datakey and decrypt; for audit
+ * and extracts sign and reading the public key), and an AppRole per service (identity, edrms,
+ * intake, audit, extracts; 1 h tokens, bound to 127.0.0.1). Each service's role ID and secret ID go
+ * to approle/ in the data folder (this user only), and the settings for the services' .env files
+ * are printed.
  *
  * Production: OpenBao must not run as the same user as the portal. An administrator installs it
  * as a dedicated user and service; the script only points to the rules.
@@ -299,7 +300,7 @@ try {
 
 // ---------------------------------------------------------------- document encryption (development)
 
-/** One transit key, policy and AppRole per service that stores files (packages/storage/README.md §4). */
+/** One transit key, policy and AppRole per service that encrypts or signs (packages/storage/README.md §4). */
 async function prepareEncryption(root) {
   // Right after unsealing, the Raft node elects itself leader (about 5 s); until then requests fail
   // with "local node not active". sys/health answers 200 once the node is active.
@@ -315,7 +316,8 @@ async function prepareEncryption(root) {
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  // data keys for stored files; the audit service's Cardano wallet key signs anchorings (API-656);
+  // data keys for stored files and 2FA secrets (CB-124);
+  // the audit service's Cardano wallet key signs anchorings (API-656);
   // the extracts service's seal key signs ownership extracts (API-691)
   const files = key => ({
     type: 'aes256-gcm96',
@@ -326,6 +328,13 @@ async function prepareEncryption(root) {
     ],
   });
   const SERVICES = [
+    {
+      // the users' 2FA secrets in the database (CB-124)
+      name: 'identity',
+      setting: 'IDENTITY_MFA_ENCRYPTION=bao',
+      key: 'identity-mfa',
+      ...files('identity-mfa'),
+    },
     {
       name: 'edrms',
       setting: 'EDRMS_ENCRYPTION=bao',

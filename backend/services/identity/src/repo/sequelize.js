@@ -242,7 +242,10 @@ export function createSequelizeRepo(sequelize) {
     getUserByInviteHash: inviteHash => findUser({inviteHash}),
     async createUser(data) {
       return inTransaction(sequelize, async transaction => {
-        const row = await m.User.create(pick(data, USER_FIELDS), {transaction});
+        // the id too when given: the seed encrypts a 2FA secret for it (CB-124)
+        const row = await m.User.create(pick(data, ['id', ...USER_FIELDS]), {
+          transaction,
+        });
         await setRoles(row.id, data.roles || [], transaction);
         return toUser(row, data.roles || []);
       });
@@ -298,6 +301,23 @@ export function createSequelizeRepo(sequelize) {
             [Op.or]: [{mfaLastStep: null}, {mfaLastStep: {[Op.lt]: step}}],
           },
         },
+      );
+      return count === 1;
+    },
+
+    /**
+     * Replaces a stored 2FA secret only while it is still `from`, the value that was read, so a user
+     * who sets up or resets 2FA meanwhile keeps the new state (CB-124). In one statement.
+     * @param {string} id
+     * @param {string} field 'mfaSecret' or 'pendingMfaSecret'
+     * @param {string} from
+     * @param {string} to
+     * @return {!Promise<boolean>} whether this call replaced it
+     */
+    async replaceMfaSecret(id, field, from, to) {
+      const [count] = await m.User.update(
+        {[field]: to},
+        {where: {id, [field]: from}},
       );
       return count === 1;
     },

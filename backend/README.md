@@ -76,7 +76,7 @@ cp .env_example services/gateway/.env
 # (watch mode, each reads its own .env; Ctrl+C stops all)
 npm run dev
 npm run dev -- identity gateway            # only some of them (add `docs` for the API docs)
-# With document encryption (EDRMS_ENCRYPTION / INTAKE_ENCRYPTION=bao in their .env, settings printed by
+# With encryption (IDENTITY_MFA_ENCRYPTION / EDRMS_ENCRYPTION / INTAKE_ENCRYPTION=bao in their .env, settings printed by
 # `npm run bao -- --dev`), npm run dev also starts OpenBao; those services wait for it at startup
 # Testing from a laptop: forward the ports over SSH, see scripts/README.md (remoteConnect.sh)
 
@@ -96,6 +96,7 @@ npm run dev:gateway
 docker compose up -d postgres
 npm run db:setup                           # every service's schema and tables (or DB_SYNC=true per service)
 npm run seed:identity                      # creates schema "identity", tables, roles, admin
+npm run reencrypt-mfa-secrets              # after rotating the key of the 2FA secrets: see services/identity/README.md
 npm run reset-password -- admin@deeds.gov.na [--reset-mfa]   # lost password or phone (prints a setup code): see services/identity/README.md
 npm run dev:identity
 ```
@@ -432,5 +433,5 @@ read = `capture.view` or `verify.view`.
 - Email beyond invitations (e.g. password-reset emails): only invitations are emailed (identity, `MAIL_TRANSPORT`).
   In dev, `IDENTITY_EXPOSE_INVITE_LINKS=true` returns it to the admin.
 - National eID sign-in and the IP allow-list: stored as policy switches, not enforced.
-- Login rate limiting, TOTP replay protection, MFA secrets encrypted at rest, an absolute
+- Login rate limiting, TOTP replay protection, an absolute
   session lifetime, and real migrations (`DB_SYNC` / `npm run seed:identity` use `sequelize.sync()`).

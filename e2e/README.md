@@ -117,13 +117,13 @@ read.
 
 ## With stored files encrypted
 
-Every run stores its files encrypted (API-795), as a site does by default:
+Every run stores its files (API-795) and 2FA secrets (CB-124) encrypted, as a site does by default:
 
 - **In memory** (`npm test`): `E2E_BAO=fake`, in-memory keys instead of OpenBao (nothing sent anywhere),
-  for the edrms records, intake's scans and the extract PDFs (`*_ENCRYPTION=fake`).
+  for the edrms records, intake's scans, the extract PDFs and the 2FA secrets (`*_ENCRYPTION=fake`).
 - **On PostgreSQL** (`npm run test:postgres`): `E2E_BAO=real`, a throwaway OpenBao for the run (the
   backend's `scripts/bao.js --dev` on port 3607, data in `.stack/bao`, stopped and removed with the stack):
-  it creates the keys, policies and AppRoles, and edrms, intake and extracts encrypt with it, each logged in
+  it creates the keys, policies and AppRoles, and identity, edrms, intake and extracts encrypt with it, each logged in
   with its own AppRole. The first run downloads OpenBao into `backend/.tools/`.
 - **In containers** (`npm run test:docker`): `E2E_BAO=docker`, the compose file's OpenBao in development
   mode (in memory, unsealed, a test root token; `deploy/docker-compose.e2e.yml`), prepared by

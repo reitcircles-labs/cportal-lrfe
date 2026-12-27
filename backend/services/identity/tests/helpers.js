@@ -23,7 +23,8 @@ export function makeClock(start = Date.parse('2026-09-28T08:00:00Z')) {
  * `clock` defaults to a controllable fake one; pass `() => new Date()` where tokens' real issue
  * times must line up with the service's clock (revocations). `repo`: another store (PostgreSQL).
  * `mailer`: a mailer of the test's own (the service's default when left out); `config`: settings
- * added to the service's config.
+ * added to the service's config. `mfaSecrets`: how 2FA secrets are stored (CB-124), for the seed and
+ * the service (their default, not encrypted, when left out).
  */
 export async function makeService({
   mfa = false,
@@ -31,8 +32,9 @@ export async function makeService({
   repo = createMemoryRepo(),
   mailer = undefined,
   config = {},
+  mfaSecrets = undefined,
 } = {}) {
-  await seedIdentity(repo, {demoPassword: PASSWORD});
+  await seedIdentity(repo, {demoPassword: PASSWORD, mfaSecrets});
   await repo.savePolicies({
     mfa,
     eid: true,
@@ -48,6 +50,7 @@ export async function makeService({
     events,
     clock,
     mailer,
+    mfaSecrets,
     config: {exposeInviteLinks: true, ...config},
   });
   const user = async email => repo.getUserByEmail(email);

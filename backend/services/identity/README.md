@@ -28,6 +28,7 @@ Settings come from `services/identity/.env` (copy `backend/.env_example`):
 | `SETUP_CODE_TTL_HOURS` | how long an administrator's one-time setup code works, in hours (default 72; CB-102) |
 | `SETUP_CODE_FILE` | where the setup codes given at start (first administrator, demo users) are written, mode 0600 (default `./tmp/setup-codes.txt`; CB-102) |
 | `SEED_DEMO_MFA_KEY` | end-to-end tests only, refused unless `NODE_ENV=test`: the demo users are created with their authenticators set up, each secret derived from this key (`demoMfaSecret` in `src/seed.js`); those users (and only they) may also reuse an authenticator code, as the parallel tests sign them in within one 30 s step (CB-104) |
+| `IDENTITY_MFA_ENCRYPTION` | `off` (default), `bao` or `fake` (tests): the users' 2FA secrets encrypted in the database, see [below](#2fa-secrets-encrypted-in-the-database); with `bao`: `BAO_ADDR`, `BAO_ROLE_ID`, `BAO_SECRET_ID_FILE`, `BAO_KEY_NAME` (default `identity-mfa`). The compose install sets `bao` |
 | `COOKIE_SECURE` | `false` only while serving over plain `http://localhost` |
 | `IDENTITY_INVITE_URL_BASE` | start of the link in invitation emails: the address users open the app at, e.g. `https://lr.example.com/#/invite` |
 | `IDENTITY_EXPOSE_INVITE_LINKS` | dev only: also show the invitation link to the admin (needed while email is not set up) |
@@ -378,6 +379,29 @@ one-time setup code to give them. For the only administrator, see below.
 
 **Local development only:** MFA can be switched off under Admin → Security policies.
 
+## 2FA secrets encrypted in the database
+
+With `IDENTITY_MFA_ENCRYPTION=bao` (CB-124) `mfaSecret` and `pendingMfaSecret` are stored encrypted
+(`src/mfa-secrets.js`): each with its own AES-256-GCM data key, wrapped by the OpenBao key
+`identity-mfa`, which only identity may use; the key ring is that of the stored files
+([`packages/storage`](../../packages/storage/README.md)). The stored form is
+`enc:v1:<key name>:<iv>:<ciphertext and tag>:<wrapped data key>`, at most 255 characters. The user's
+id is authenticated with it, so a value copied to another account is refused.
+
+- **At start** identity waits up to a minute for the vault, then encrypts every plain secret, before
+  it takes requests. Running it again changes nothing.
+- **A secret that cannot be read** (the vault is away, the value was altered, is another user's, or is
+  plain while encryption is on) gives 503 "Two-factor sign-in is temporarily unavailable. Try again
+  later." It is not counted as a wrong code; the reason is in the log. The secret is opened before the
+  limits on wrong codes are checked, so parallel guesses cannot slip under them.
+- **After rotating the key** older secrets stay readable. `npm run reencrypt-mfa-secrets` (from
+  `backend/`) encrypts every secret again under the newest key version, also while identity runs; it
+  prints how many, or the user whose secret it could not open.
+- **Switched off again**, encrypted secrets cannot be read: those users get the 503 until it is `bao`
+  again or an administrator resets their 2FA.
+- **Development:** `npm run bao -- --dev` makes the key and prints the settings for `.env`.
+- Installing, upgrading, backups: [`deploy/README.md`](../../../deploy/README.md), parts D and F.
+
 ## The admin cannot sign in
 
 The password in `.env` does not work (it was changed after the admin was created), or the
@@ -434,6 +458,7 @@ they accept an invitation).
 | `src/catalogue.js` | the fixed permissions, six roles and segregation-of-duties rules |
 | `src/seed.js` | roles, policies, bootstrap admin, demo users (runs on every start; idempotent) |
 | `src/reset-password.js`, `scripts/reset-password.js` | the reset command |
+| `src/mfa-secrets.js`, `scripts/reencrypt-mfa-secrets.js` | 2FA secrets encrypted in the database (CB-124), and the command to encrypt them again |
 | `src/setup-code.js` | one-time setup codes (CB-102): making, normalising, hashing, issuing, the console line |
 | `src/code-guard.js` | the limits on guessing codes (CB-101) |
 | `src/mailer.js` | outgoing email (SMTP / file / none) and the invitation email |

@@ -19,6 +19,9 @@ services:
       # identity honours it only for tests
       NODE_ENV: test
       SEED_DEMO_MFA_KEY: ${SEED_DEMO_MFA_KEY:?}
+      # 2FA secrets encrypted with in-memory keys: run as the tests' user, identity cannot read its
+      # OpenBao login, which only the image's own user can (CB-124)
+      IDENTITY_MFA_ENCRYPTION: fake
       MAIL_TRANSPORT: file
       MAIL_FILE_DIR: /mail
       MAIL_FROM: Deeds Registry (e2e) <noreply@example.com>

@@ -447,6 +447,37 @@ function teardown(shipping = false) {
 }
 
 /**
+ * Starts an install's OpenBao alone, before the services that need its keys, and waits until it
+ * answers (not initialised yet).
+ * @param {!Object} install the install (installOf)
+ */
+function startOpenBao(install) {
+  if (!install.compose(['up', '-d', 'openbao']).ok) {
+    throw new Refusal('OpenBao did not start');
+  }
+  for (let i = 0; i < 30; i++) {
+    // `bao status` exits with an error while sealed, but prints its state once it answers
+    const status = install.compose(
+      [
+        'exec',
+        '-T',
+        'openbao',
+        'bao',
+        'status',
+        '-address=http://127.0.0.1:8200',
+        '-format=json',
+      ],
+      {capture: true},
+    );
+    if (/"initialized"/.test(status.out)) {
+      return;
+    }
+    spawnSync('sleep', ['1']);
+  }
+  throw new Refusal('OpenBao does not answer');
+}
+
+/**
  * An install's new OpenBao: initialised (its unseal key and root token written to `initFile`, this
  * user only, never over an existing file), unsealed and prepared; with `shipping`, also for the
  * title signer (openbao-setup-shipping). Returns its root token.
@@ -639,30 +670,25 @@ function rehearse(version, keep) {
     CARDANO_PROVIDER: '',
     LRFE_SEAL: '',
     LRFE_SEAL_CERT: '',
-    EXTRACTS_ENCRYPTION: 'off',
-    EDRMS_ENCRYPTION: 'off',
-    INTAKE_ENCRYPTION: 'off',
+    EXTRACTS_ENCRYPTION: 'bao',
+    EDRMS_ENCRYPTION: 'bao',
+    INTAKE_ENCRYPTION: 'bao',
+    IDENTITY_MFA_ENCRYPTION: 'bao',
   });
   writePrivate(rehearsalEnvFile(), base);
   let install = rehearsalInstall();
   log(`rehearsal install ${REHEARSAL} on ${version}, port ${REHEARSAL_PORT}`);
   try {
-    upAndWait(install);
+    startOpenBao(install);
     const token = prepareOpenBao(
       install,
       join(REHEARSAL_DIR, 'openbao-init.json'),
     );
     const cert = demoSealCertificate(install, token);
-    // the seal as the demo install has it; every stored file encrypted at rest (API-795)
+    // the seal as the demo install has it
     writePrivate(
       rehearsalEnvFile(),
-      withSettings(base, {
-        LRFE_SEAL: 'bao',
-        LRFE_SEAL_CERT: cert,
-        EXTRACTS_ENCRYPTION: 'bao',
-        EDRMS_ENCRYPTION: 'bao',
-        INTAKE_ENCRYPTION: 'bao',
-      }),
+      withSettings(base, {LRFE_SEAL: 'bao', LRFE_SEAL_CERT: cert}),
     );
     install = rehearsalInstall();
     upAndWait(install);
@@ -834,9 +860,10 @@ function isShipping(settings) {
 }
 
 /**
- * Sets up a new shipping install (CB-49): started with its stored files unencrypted and the title
- * signer off, its own OpenBao initialised, unsealed and prepared (the title signer too), then
- * every stored file encrypted and the title signer on (TITLE_SIGNER=bao), and the readiness check.
+ * Sets up a new shipping install (CB-49): its own OpenBao started alone, initialised, unsealed and
+ * prepared (the title signer too), then the portal, with every stored file and 2FA secret encrypted
+ * and the title signer on (TITLE_SIGNER=bao), and the readiness check. The portal is started once:
+ * identity's file of setup codes lies in its container and would be lost if it were replaced.
  * The land demo's openbao and cardano are checked before and after; with anchoring through the
  * relay, also the land network's members, and the new wallet's address is written to `walletFile`.
  * An unfunded wallet is "waiting for funds", not a failure.
@@ -846,15 +873,13 @@ function isShipping(settings) {
  *     landNetwork: ({added: !Array<string>}|undefined), wallet: (?string|undefined)}}
  */
 function setUpShipping({project, envFile, initFile, walletFile}) {
-  const final = readFileSync(envFile, 'utf8');
-  // the first start before OpenBao is prepared: nothing that needs its keys (the stored files'
-  // keys, the title key, the anchoring wallet's key)
-  const first = withSettings(final, {
-    EXTRACTS_ENCRYPTION: 'off',
-    EDRMS_ENCRYPTION: 'off',
-    INTAKE_ENCRYPTION: 'off',
-    TITLE_SIGNER: '',
-    CARDANO_PROVIDER: '',
+  // every stored file and 2FA secret encrypted, title signer on: the portal starts once, on these
+  const settings = withSettings(readFileSync(envFile, 'utf8'), {
+    EXTRACTS_ENCRYPTION: 'bao',
+    EDRMS_ENCRYPTION: 'bao',
+    INTAKE_ENCRYPTION: 'bao',
+    IDENTITY_MFA_ENCRYPTION: 'bao',
+    TITLE_SIGNER: 'bao',
   });
   let install = installOf({project, envFile});
   refuseShippingProblems(install);
@@ -873,32 +898,20 @@ function setUpShipping({project, envFile, initFile, walletFile}) {
       log(`created ${volume} (its key store, kept by the shipping lock)`);
     }
   }
+  writeFileSync(envFile, settings);
+  install = installOf({project, envFile});
+  log(
+    `${project}: first start on ${install.settings.LRFE_VERSION}, port ${install.settings.LRFE_HTTP_PORT}`,
+  );
   try {
-    writeFileSync(envFile, first);
-    install = installOf({project, envFile});
-    log(
-      `${project}: first start on ${install.settings.LRFE_VERSION}, port ${install.settings.LRFE_HTTP_PORT}`,
-    );
-    upAndWait(install);
+    startOpenBao(install);
     prepareOpenBao(install, initFile, true);
+    upAndWait(install);
   } catch (err) {
-    // the settings as they were given, never left half switched (stored files unencrypted)
-    writeFileSync(envFile, final);
     throw new Refusal(
-      `${err.message}. ${envFile} is back as it was given; the install is half set up (demo/README.md, "A first install that failed")`,
+      `${err.message}. The install is half set up (demo/README.md, "A first install that failed")`,
     );
   }
-  writeFileSync(
-    envFile,
-    withSettings(final, {
-      EXTRACTS_ENCRYPTION: 'bao',
-      EDRMS_ENCRYPTION: 'bao',
-      INTAKE_ENCRYPTION: 'bao',
-      TITLE_SIGNER: 'bao',
-    }),
-  );
-  install = installOf({project, envFile});
-  upAndWait(install);
   const problems = checkGuardsAfter(landBefore, landDemoState());
   if (problems.length) {
     throw new Refusal(`guard (land demo): ${problems.join('; ')}`);

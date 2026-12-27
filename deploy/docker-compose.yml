@@ -14,8 +14,8 @@
 #   COMPOSE_PROFILES=postgres,bao,shipping   (in .env, with LRFE_DOMAIN=shipping) also the B/L record
 #                                            service, shipping-records (README.md, "The product")
 #
-# Stored files (edrms, intake, extracts) are encrypted with keys from OpenBao by default
-# (*_ENCRYPTION=bao): initialise, unseal and prepare OpenBao right after the first start (README.md, part D).
+# Stored files (edrms, intake, extracts) and the 2FA secrets (identity) are encrypted with keys from
+# OpenBao by default (*_ENCRYPTION=bao): initialise, unseal and prepare OpenBao right after the first start (README.md, part D).
 #
 # On every start the one-shot db-setup creates or completes every service's schema and tables
 # first; the services start only once it has finished.
@@ -72,7 +72,7 @@ x-healthcheck: &healthcheck
   retries: 6
   start_period: 30s
 
-# edrms, intake, audit, extracts and shipping-records: their OpenBao login (role ID and secret ID),
+# identity, edrms, intake, audit, extracts and shipping-records: their OpenBao login (role ID and secret ID),
 # written by the openbao-setup service (openbao-setup-shipping for shipping-records) into the
 # service's own volume. Without OpenBao the files are not there and nothing is read.
 x-bao-command: &bao-command
@@ -128,7 +128,7 @@ services:
   identity:
     <<: *backend
     working_dir: /app/services/identity
-    command: ["node", "src/index.js"]
+    command: *bao-command
     environment:
       <<: [*env, *org]
       # the offices created on an empty database (README.md); empty: none
@@ -154,6 +154,12 @@ services:
       SETUP_CODE_TTL_HOURS: ${SETUP_CODE_TTL_HOURS:-72}
       # the setup codes given at start (first administrator, demo users), readable only by identity
       SETUP_CODE_FILE: /data/identity/setup-codes.txt
+      # bao = the users' 2FA secrets encrypted in the database with keys from OpenBao (profile bao,
+      # README.md part D; CB-124)
+      IDENTITY_MFA_ENCRYPTION: ${IDENTITY_MFA_ENCRYPTION:-bao}
+      BAO_ADDR: http://openbao:8200
+      BAO_KEY_NAME: identity-mfa
+      BAO_SECRET_ID_FILE: /run/lrfe/bao/secret-id
       # invitation email: smtp | file | none (backend/services/identity/README.md in the source repository)
       MAIL_TRANSPORT: ${MAIL_TRANSPORT:-none}
       MAIL_FILE_DIR: /data/mail
@@ -166,6 +172,9 @@ services:
       SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
       SMTP_HELO_NAME: ${SMTP_HELO_NAME:-}
       SMTP_FAMILY: ${SMTP_FAMILY:-}
+    volumes:
+      - bao-identity:/run/lrfe/bao:ro
+    networks: [default, bao]
     healthcheck: *healthcheck
     depends_on:
       db-setup: { condition: service_completed_successfully }
@@ -521,8 +530,8 @@ services:
       gateway: { condition: service_healthy }
 
   # ---- OpenBao (profile bao, on by default) ----
-  # Keys for stored files (edrms, intake, extracts), the audit service's blockchain wallet key and
-  # the organisation seal on ownership extracts (extracts). Started
+  # Keys for stored files (edrms, intake, extracts) and for the 2FA secrets (identity), the audit
+  # service's blockchain wallet key and the organisation seal on ownership extracts (extracts). Started
   # sealed: an administrator initialises it once and unseals it after every start (README.md).
   openbao:
     profiles: ["bao"]
@@ -550,6 +559,7 @@ services:
       BAO_ADDR: http://openbao:8200
     volumes:
       - ./openbao/setup.sh:/setup/setup.sh:ro
+      - bao-identity:/approle/identity
       - bao-edrms:/approle/edrms
       - bao-intake:/approle/intake
       - bao-audit:/approle/audit
@@ -705,8 +715,8 @@ services:
 
 networks:
   default:
-  # OpenBao's network: only OpenBao, its setup and the services that use it (edrms, intake, audit,
-  # extracts, shipping-records with the profile shipping, and search-dir-key for the search
+  # OpenBao's network: only OpenBao, its setup and the services that use it (identity, edrms, intake,
+  # audit, extracts, shipping-records with the profile shipping, and search-dir-key for the search
   # engine's directory)
   # reach it; no way out of the machine (internal)
   bao:
@@ -723,6 +733,7 @@ volumes:
   intake-files:
   extracts-files:
   bao-data:
+  bao-identity:
   bao-edrms:
   bao-intake:
   bao-audit:

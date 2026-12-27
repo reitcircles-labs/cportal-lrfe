@@ -106,15 +106,16 @@ const COMMON = {
 if (process.env.E2E_JEV === 'fake') {
   Object.assign(COMMON, {JEV_ENABLED: 'true', JEV_PROVIDER: 'fake'});
 }
-// E2E_BAO=fake (the default): stored files encrypted, with in-memory keys instead of OpenBao (nothing sent).
+// E2E_BAO=fake (the default): stored files and 2FA secrets (CB-124) encrypted, with in-memory keys instead of OpenBao (nothing sent).
 // E2E_BAO=real (the default with E2E_DB=postgres): a throwaway OpenBao for this run (scripts/bao.js
-// --dev on its own port and folder); edrms, intake and extracts encrypt with it, each logged in with
-// its own AppRole (SERVICE_ENV, set once it is up). E2E_BAO=off: files stored plain, only on purpose.
+// --dev on its own port and folder); identity, edrms, intake and extracts encrypt with it, each logged in with
+// its own AppRole (SERVICE_ENV, set once it is up). E2E_BAO=off: all stored plain, only on purpose.
 if (!['off', 'fake', 'real'].includes(E2E_BAO)) {
   throw new Error(`E2E_BAO must be fake, real or off, got "${E2E_BAO}"`);
 }
 if (E2E_BAO === 'fake') {
   Object.assign(COMMON, {
+    IDENTITY_MFA_ENCRYPTION: 'fake',
     EDRMS_ENCRYPTION: 'fake',
     INTAKE_ENCRYPTION: 'fake',
     EXTRACTS_ENCRYPTION: 'fake',
@@ -449,8 +450,12 @@ function startBao(timeoutMs = 180_000) {
         }
         if (/Document encryption ready/.test(l)) {
           clearTimeout(timer);
-          const login = (name, key) => ({
-            [`${name.toUpperCase()}_ENCRYPTION`]: 'bao',
+          const login = (
+            name,
+            key,
+            setting = `${name.toUpperCase()}_ENCRYPTION`,
+          ) => ({
+            [setting]: 'bao',
             BAO_ADDR: `http://127.0.0.1:${PORTS.bao}`,
             BAO_KEY_NAME: key,
             BAO_ROLE_ID: readFileSync(
@@ -459,6 +464,11 @@ function startBao(timeoutMs = 180_000) {
             ).trim(),
             BAO_SECRET_ID_FILE: join(BAO_DIR, 'approle', `${name}-secret-id`),
           });
+          SERVICE_ENV.identity = login(
+            'identity',
+            'identity-mfa',
+            'IDENTITY_MFA_ENCRYPTION',
+          );
           SERVICE_ENV.edrms = {
             ...SERVICE_ENV.edrms,
             ...login('edrms', 'edrms-files'),

@@ -1,4 +1,4 @@
-import {createHmac} from 'node:crypto';
+import {createHmac, randomUUID} from 'node:crypto';
 import {orgFromEnv} from '@lrfe/common';
 import {
   CATALOGUE,
@@ -7,6 +7,7 @@ import {
   organisationCodeOf,
 } from './catalogue.js';
 import {hashPassword} from './crypto.js';
+import {createMfaSecrets} from './mfa-secrets.js';
 import {base32Encode} from './totp.js';
 
 const CATALOGUE_KEY = 'catalogue.version';
@@ -43,6 +44,7 @@ export const DEMO_USERS = CATALOGUE.demoUsers;
  *   demoMfaKey:   end-to-end tests only (SEED_DEMO_MFA_KEY with NODE_ENV=test): each demo user
  *                 created now gets an authenticator directly, its secret demoMfaSecret(key, email),
  *                 so the tests never depend on setup codes printed on the console (CB-102)
+ *   mfaSecrets:   how those secrets are stored (createMfaSecrets, CB-124); not encrypted by default
  *   catalogue:    the catalogue to seed (catalogueOf(pack)), this install's by default
  *   organisationName: the default organisation's name when it is created (CB-19): the site's
  *                 organisation name (LRFE_ORG_NAME) by default, else the pack's (CB-48: on a
@@ -63,6 +65,7 @@ export async function seedIdentity(
     admin,
     demoPassword,
     demoMfaKey,
+    mfaSecrets = createMfaSecrets(null),
     offices,
     catalogue = CATALOGUE,
     organisationName = orgFromEnv(process.env, catalogue.organisation).name,
@@ -152,8 +155,13 @@ export async function seedIdentity(
         user.officeId = home.officeId;
       }
       if (demoMfaKey && u.status !== 'Invited') {
+        // the secret is encrypted for the user's id, so the id is made here
+        user.id = randomUUID();
         user.mfaEnrolled = true;
-        user.mfaSecret = demoMfaSecret(demoMfaKey, u.email);
+        user.mfaSecret = await mfaSecrets.seal(
+          user.id,
+          demoMfaSecret(demoMfaKey, u.email),
+        );
       }
       const saved = await repo.createUser(user);
       if (saved.status === 'Active' && !saved.mfaEnrolled) {
